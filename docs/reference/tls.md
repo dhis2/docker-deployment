@@ -51,7 +51,21 @@ To get a *trusted* certificate on a real server without DNS, use a nip.io name d
 
 ## Internal hostnames — a private authority
 
-`grafana.internal` and `<name>.glowroot.internal` are not public names and cannot use Let's Encrypt. On the VPN's first start, `mkcert` generates a root certificate authority unique to that server plus certificates for the internal names, stored in the `wireguard-certs` volume. Traefik mounts that volume read-only and serves the internal routes from it.
+`grafana.internal` and `<name>.glowroot.internal` are not public names and cannot use Let's Encrypt. On the VPN's first start, a one-shot job issues a root certificate authority unique to that server and a certificate for the internal names, and stores them in the `wireguard-certs` volume. Traefik mounts that volume read-only and serves the internal routes from it.
+
+You are asked to install that authority on your own machine, so it is made to be of no use for anything else:
+
+- It can only vouch for names under `.internal`. A machine that trusts it still rejects a certificate it signed for any other name.
+- Its private key exists only in memory while the job runs and is never stored, so nobody can sign further certificates with it afterwards.
+
+The second point means the certificate cannot be renewed under the same authority. It is valid for 825 days. Before it expires, or to replace an authority issued by an earlier version of this stack, issue a new pair and install the new `rootCA.pem` on every client:
+
+```shell
+make rotate-vpn-ca
+make get-vpn-ca
+```
+
+`make start-vpn` prints the expiry date every time it runs, and warns when it is less than 30 days away.
 
 Clients must install the root authority to avoid warnings:
 

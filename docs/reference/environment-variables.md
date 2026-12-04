@@ -155,13 +155,21 @@
 
 ## File: `overlays/wireguard/docker-compose.yml`
 
+### Service: internal-certs
+
+#### Environment
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `INTERNAL_CERT_DAYS` | Days the *.internal certificate is valid for; Apple platforms accept at most 825 | `825` |
+
 ### Service: wireguard
 
 #### Image
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `WIREGUARD_VERSION` |  | `latest` |
+| `WIREGUARD_IMAGE` |  | `linuxserver/wireguard:1.0.20260223-r0-ls130@sha256:10db56ad834f94541307d5dfdbe87370e26d155bb341a5bf65789f970f24ab5c` |
 
 #### Environment
 
@@ -171,13 +179,19 @@
 | `WIREGUARD_SERVER_PORT` | UDP port WireGuard listens on | `51820` |
 | `WIREGUARD_PEERS` | Comma-separated peer names to generate client configs for | `laptop` |
 | `WIREGUARD_INTERNAL_SUBNET` | Tunnel subnet; must not overlap the client's local networks | `10.8.0.0` |
-| `WIREGUARD_ALLOWED_IPS` | CIDRs the client routes through the tunnel; the generated .env sets a split tunnel | `0.0.0.0/0` |
+| `WIREGUARD_ALLOWED_IPS` | CIDRs the client routes through the tunnel; the default is a split tunnel that carries only the admin interfaces | `10.8.0.0/24` |
 
 #### Ports
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
 | `WIREGUARD_SERVER_PORT` | UDP port WireGuard listens on | `51820` |
+
+#### Sysctls
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `WIREGUARD_IP_FORWARD` | 0: peers reach only what Traefik serves on the internal entrypoint. 1: the container also routes peer traffic onward, which a full tunnel needs but which lets peers reach every container on the proxy network directly | `0` |
 
 ## File: `stacks/backup/docker-compose.yml`
 
