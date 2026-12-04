@@ -5,4 +5,7 @@ clone_repo: true
 
 # Repository to check out, and the branch to use.
 repo_url: https://github.com/dhis2/docker-deployment
-repo_branch: master
+#
+# TODO: set this back to master when development-2.0 is merged into master. Until then master still
+# has the 1.x layout, which the docs on this branch do not describe.
+repo_branch: development-2.0

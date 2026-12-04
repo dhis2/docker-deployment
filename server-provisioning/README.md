@@ -11,7 +11,7 @@ start-monitoring`, `make start-vpn`, `make start-instance`, ...).
 
 ## Prerequisites
 
-- Ansible installed on the control machine (where you run `make provision`).
+- Ansible on the control machine (where you run `make provision`). `make venv` installs the version pinned in `requirements.txt` into `./.venv`, and `make provision` uses it when it is there. Without that virtualenv, the Ansible on your `PATH` is used.
 - A target server running Ubuntu 24.04 or 26.04.
 - SSH access to the target server with sudo privileges.
 - Network access to GitHub on the control machine: `make provision` installs the shared baseline collection first (see below), along with the `ansible.posix` and `community.general` collections it depends on.
@@ -110,7 +110,7 @@ docker_user_ssh_key: "ssh-ed25519 AAAA... you@host"
 | `firewall_docker_bridges` | `[ docker0, br-+ ]` | collection | Bridges containers sit on; traffic leaving them is allowed |
 | `clone_repo` | `true` | here | Whether to clone/check out the repo into `deploy_dir` |
 | `repo_url` | `https://github.com/dhis2/docker-deployment` | here | Repo to check out |
-| `repo_branch` | `master` | here | Branch to check out |
+| `repo_branch` | `development-2.0` | here | Branch to check out |
 
 `deploy_dir` is `/opt/dhis2`, set in [`playbooks/provision.yml`](playbooks/provision.yml) rather than by
 the collection, whose own default is `/opt/deploy`. It is a play variable, so `group_vars` cannot
@@ -120,7 +120,7 @@ override it - change it in the playbook.
 
 1. Edit `inventory/production.ini` and (optionally) create `inventory/group_vars/all.yml`.
 2. Copy your SSH key to the target server: `ssh-copy-id ubuntu@<server>`.
-3. Store your sudo password in `./.ansible_become_pass` (gitignored).
+3. Store your sudo password in `./.ansible_become_pass` (gitignored). If `sudo` on the server needs no password, as on most cloud images, leave the file empty or do not create it.
 4. Run the playbook:
 
     ```bash

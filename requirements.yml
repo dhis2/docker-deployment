@@ -6,10 +6,12 @@
 #
 #   ansible-galaxy collection install --requirements-file requirements.yml
 #
-# Pinned to a tag rather than a branch, so the hardening applied to production cannot change between
-# two runs of the same playbook without a commit here. Bump it deliberately, and read
+# Pinned to a commit rather than a branch or a tag, so the hardening applied to production cannot
+# change between two runs of the same playbook without a commit here. A tag can be moved to other
+# code; a commit cannot. Bump it deliberately, to the commit a release tag points at, and read
 # https://github.com/dhis2-sre/server-baseline/blob/master/CHANGELOG.md before a major.
 collections:
   - name: https://github.com/dhis2-sre/server-baseline.git
     type: git
-    version: v2.0.0
+    # v2.0.0
+    version: 90c7c10f7ae41363c74d59c7e40b8d12c4fc19f0
