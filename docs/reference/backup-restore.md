@@ -109,7 +109,7 @@ PROJECT_NAME=<target> \
   make restore
 ```
 
-Both instances must run the same DHIS2 version, or the target a newer one.
+Both instances must run the same DHIS2 version, or the target a newer one. The target also needs the source's `encryption.password` to read the secrets stored in the database, see [the encryption key](#keep-the-encryption-key-with-the-backups).
 
 ### Re-apply the admin password afterwards
 
@@ -176,6 +176,10 @@ It goes by the timestamp in the name and only touches backups with a generated o
 ```cron
 30 2 * * * cd /opt/dhis2 && (PROJECT_NAME=prod make backup && PROJECT_NAME=prod BACKUP_KEEP_DAYS=14 make prune-backups) >> /var/log/dhis2-backup.log 2>&1
 ```
+
+### Keep the encryption key with the backups
+
+DHIS2 encrypts some of what it stores in the database, such as the credentials of systems it connects to, with the `DHIS2_ENCRYPTION_PASSWORD` in `instances/<name>/.env`. A database dump without that key restores, but those values cannot be read again. Back up `instances/<name>/.env` together with the dumps, and treat it with the same care: it also holds every other password of the instance.
 
 ## See also
 

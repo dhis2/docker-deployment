@@ -49,7 +49,8 @@ Run once per host, not per instance.
 | `generate-stack-envs`  | Writes `stacks/traefik/.env`, `stacks/monitoring/.env` and `overlays/wireguard/.env` with generated passwords. Requires `GEN_LETSENCRYPT_ACME_EMAIL`. Refuses to overwrite existing files. |
 | `start-traefik`        | Creates the shared networks and volumes, then starts Traefik. Watches `stacks/traefik/conf.d/` for route changes.                |
 | `stop-traefik`         | Stops and removes the Traefik containers. Volumes, including issued certificates, are kept.                                      |
-| `start-monitoring`     | Starts Grafana, Prometheus, Loki, node-exporter and cAdvisor. Watches `stacks/monitoring/targets/` for new scrape targets.        |
+| `start-monitoring`     | Starts Grafana, Prometheus, Loki and node-exporter, plus cAdvisor if `CADVISOR_ENABLED=true` is set in `stacks/monitoring/.env`. Watches `stacks/monitoring/targets/` for new scrape targets. |
+| `pull`                 | Fetches the images of the shared stacks and of every instance. Restarts nothing; see [updating](updating.md).                     |
 | `stop-monitoring`      | Stops and removes the monitoring containers. Volumes, including collected metrics and logs, are kept.                            |
 | `start-vpn`            | Starts WireGuard and its proxy, minting the `*.internal` certificates on first run.                                              |
 | `stop-vpn`             | Stops the VPN. Peer configurations and certificates persist.                                                                     |
@@ -116,6 +117,8 @@ The containers started for each instance are the application, PostgreSQL, `postg
 The public route is not published until `update-admin-password` has succeeded, so the instance is never reachable from the internet with the default `admin` / `district` credentials. `start-instance` removes the route before starting, and `publish-route` writes it again once the password is set. If `update-admin-password` fails, the instance keeps running but stays unrouted. If `publish-route` itself fails, `start-instance` exits with an error instead of reporting success for an instance nobody can reach.
 
 `publish-route` writes the route as container root. On a server where Docker remaps container root to an unprivileged host user, which the provisioning playbook sets up, that user cannot write to a directory the operator owns. `start-instance` therefore runs `scripts/grant-container-write.sh` first, which gives `stacks/traefik/conf.d/` to the group container root maps to. `make backup` does the same for `backups/<name>/`.
+
+Once the route is published, `start-instance` removes the finished `update-admin-password`, `create-monitoring-user` and `glowroot-init` containers. Their environment holds passwords, which `docker inspect` would otherwise keep showing. If one of them fails it is left in place, so its log can be read.
 
 Starting an instance is idempotent. Running `start-instance` against a running instance reconciles it with its configuration, which is how you apply a configuration change.
 
