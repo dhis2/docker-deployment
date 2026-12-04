@@ -41,7 +41,7 @@ define confirm-destroy
 	fi
 endef
 
-.PHONY: init playwright test reinit check backup-database backup-file-storage backup restore-database restore-file-storage restore docs generate-stack-envs create-instance list-instances start-postgres start-instance start-traefik stop-traefik start-monitoring stop-monitoring start-vpn stop-vpn get-vpn-ca rotate-vpn-ca ensure-networks ensure-volumes check-instance-config stop-instance delete-instance stop clean config get-backup-timestamp prepare-backup-dir prune-backups
+.PHONY: init playwright test reinit check backup-database backup-file-storage backup restore-database restore-file-storage restore docs generate-stack-envs create-instance list-instances start-postgres start-instance start-traefik stop-traefik start-monitoring stop-monitoring start-vpn stop-vpn get-vpn-ca rotate-vpn-ca ensure-networks ensure-volumes check-instance-config stop-instance delete-instance stop clean config get-backup-timestamp prepare-backup-dir prune-backups pull pull-instance
 
 init:
 	@test -d .venv || python3 -m venv .venv
@@ -148,26 +148,50 @@ COMPOSE_CMD = $(DOCKER) compose \
 # Create the shared Docker networks required by the multi-instance workflow.
 # Safe to run multiple times (ignores errors if networks already exist).
 ensure-networks:
-	$(DOCKER) compose -p shared-networks -f stacks/base/networks.yml up --no-start
+	$(DOCKER) compose -p shared-networks -f stacks/base/docker-compose.networks.yml up --no-start
 
 ensure-volumes:
-	$(DOCKER) compose -p shared-volumes -f stacks/base/volumes.yml up --no-start
+	$(DOCKER) compose -p shared-volumes -f stacks/base/docker-compose.volumes.yml up --no-start
+
+# Pull the images of the shared stacks and of every instance, at the versions the compose files and
+# env files name. Nothing is restarted: run the matching start-* target afterwards to recreate the
+# containers whose image changed. See docs/reference/updating.md.
+pull:
+	$(DOCKER) compose -f stacks/traefik/docker-compose.yml --env-file stacks/traefik/.env pull
+	$(MONITORING_COMPOSE_CMD) pull
+	$(COMPOSE_CMD_VPN) pull --ignore-buildable
+	@for name in $(INSTANCES); do $(MAKE) --no-print-directory pull-instance PROJECT_NAME=$$name || exit 1; done
+
+# Pull the images of one instance.
+# Example: PROJECT_NAME=prod make pull-instance
+pull-instance:
+	$(COMPOSE_CMD) pull
+	$(POSTGRES_COMPOSE_CMD) pull
+	$(BACKUP_COMPOSE_CMD) pull backup-file-storage
 
 # Start the standalone Traefik gateway (run once; watches stacks/traefik/conf.d/ for route changes)
-start-traefik: ensure-networks ensure-volumes
+start-traefik: ensure-networks ensure-volumes install-loki-driver
 	$(DOCKER) compose -f stacks/traefik/docker-compose.yml --env-file stacks/traefik/.env up $(COMPOSE_OPTS)
 
 # Stop and remove the Traefik stack containers (preserves volumes).
 stop-traefik:
 	$(DOCKER) compose -f stacks/traefik/docker-compose.yml --env-file stacks/traefik/.env down --remove-orphans $(DOWN_OPTS)
 
+# The monitoring stack, plus the overlays switched on in its .env file. cAdvisor is opt-in because
+# it needs the Docker socket: CADVISOR_ENABLED=true in stacks/monitoring/.env adds it. The switch
+# lives in that file, not on the command line, so that start, stop and pull always agree on it.
+MONITORING_ENV = stacks/monitoring/.env
+CADVISOR_OVERLAY = $(if $(shell grep -Esx 'CADVISOR_ENABLED=(true|yes|on|1)' $(MONITORING_ENV) 2>/dev/null),-f overlays/cadvisor/docker-compose.yml)
+MONITORING_COMPOSE_CMD = $(DOCKER) compose -f stacks/monitoring/docker-compose.yml $(CADVISOR_OVERLAY) --env-file $(MONITORING_ENV)
+
 # Start the standalone monitoring stack (run once; watches stacks/monitoring/targets/ for new instances)
+# --remove-orphans removes the containers of an overlay that has been switched off.
 start-monitoring: ensure-networks
-	$(DOCKER) compose -f stacks/monitoring/docker-compose.yml --env-file stacks/monitoring/.env up $(COMPOSE_OPTS)
+	$(MONITORING_COMPOSE_CMD) up --remove-orphans $(COMPOSE_OPTS)
 
 # Stop and remove the monitoring stack containers (preserves volumes).
 stop-monitoring:
-	$(DOCKER) compose -f stacks/monitoring/docker-compose.yml --env-file stacks/monitoring/.env down --remove-orphans $(DOWN_OPTS)
+	$(MONITORING_COMPOSE_CMD) down --remove-orphans $(DOWN_OPTS)
 
 # Generate the env file for a new instance.
 # Example: APP_HOSTNAME=dhis2.example.com PROJECT_NAME=prod make create-instance
@@ -222,7 +246,7 @@ check-instance-config:
 
 # Start the PostgreSQL stack for a named instance.
 # Creates a per-instance db network (PROJECT_NAME-db) and waits until healthy.
-start-postgres: check-instance-config
+start-postgres: check-instance-config install-loki-driver
 	$(DOCKER) network create $(PROJECT_NAME)-db 2>/dev/null || true
 	$(POSTGRES_COMPOSE_CMD) up --wait -d
 
@@ -234,7 +258,7 @@ start-postgres: check-instance-config
 # Requires: PROJECT_NAME to be set, ensure-networks and start-traefik and
 #           start-monitoring to have been run first.
 # Example: PROJECT_NAME=dev make start-instance
-start-instance: ensure-networks install-loki-driver start-postgres
+start-instance: ensure-networks start-postgres
 	rm -f stacks/traefik/conf.d/$(PROJECT_NAME).yml
 	PROJECT_NAME=$(PROJECT_NAME) APP_HOSTNAME=$$(grep -E '^APP_HOSTNAME=' $(ENV_FILE) | cut -d= -f2-) \
 		envsubst < stacks/traefik/conf.d/instance.yml.template > instances/$(PROJECT_NAME)/traefik.yml
@@ -252,6 +276,9 @@ start-instance: ensure-networks install-loki-driver start-postgres
 		echo "  See: $(DOCKER) logs $$id" >&2; \
 		exit 1; \
 	fi
+	@# These one-shot jobs have done their work, and their environment holds passwords that
+	@# `docker inspect` shows for as long as the stopped containers exist. Every start runs them anew.
+	@$(COMPOSE_CMD) rm --force update-admin-password create-monitoring-user glowroot-init >/dev/null 2>&1 || true
 
 # Stop a named DHIS2 instance and remove its Traefik routes and Prometheus targets.
 # Example: PROJECT_NAME=dev make stop-instance
@@ -318,7 +345,7 @@ stop:
 clean:
 	$(call confirm-destroy,This will destroy all data of every instance and the shared stacks (databases$(comma) file storage$(comma) monitoring data$(comma) certificates).)
 	$(MAKE) --no-print-directory stop DOWN_OPTS=--volumes
-	$(DOCKER) compose -p shared-volumes -f stacks/base/volumes.yml down --volumes
+	$(DOCKER) compose -p shared-volumes -f stacks/base/docker-compose.volumes.yml down --volumes
 
 config:
 	@$(COMPOSE_CMD) config

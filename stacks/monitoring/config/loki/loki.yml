@@ -1,0 +1,49 @@
+# Loki configuration: single binary, everything on the local filesystem in the loki volume.
+#
+# It is mounted instead of the configuration built into the image because that one never deletes
+# anything. Container logs hold IP addresses and usernames and would otherwise be kept until the
+# disk is full.
+#
+# Environment variable references in this file are expanded by Loki itself
+# (-config.expand-env=true), not by Docker Compose. That applies to comments too, so do not write a
+# dollar sign followed by a brace anywhere in this file unless it is a real reference.
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2020-10-24
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+# The compactor is what applies retention: it deletes chunks older than limits_config.retention_period.
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+limits_config:
+  retention_period: ${LOKI_RETENTION_PERIOD:-744h}
+
+# Do not report usage statistics to Grafana Labs.
+analytics:
+  reporting_enabled: false

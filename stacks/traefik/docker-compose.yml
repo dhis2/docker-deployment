@@ -7,12 +7,23 @@
 # once the instance's admin password is set, and removed by `make stop-instance`. Traefik watches the directory and reloads
 # within ~1 second of any change - no restart required.
 #
-# The proxy external network must exist before starting this stack:
+# The proxy and monitoring external networks must exist before starting this stack:
 #   make ensure-networks
+
+# Traefik's access log is the only record of who connected to an instance, so it goes to Loki like
+# the application logs. non-blocking: a logging problem must never stall the gateway.
+x-loki-logging: &loki-logging
+  driver: loki
+  options:
+    loki-url: "http://localhost:3100/loki/api/v1/push"
+    loki-timeout: "1s"
+    loki-retries: "2"
+    mode: "non-blocking"
+    max-buffer-size: "4m"
 
 services:
   traefik-init:
-    image: alpine:3.22
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     volumes:
       - cert:/cert:rw
       - ../../scripts/init-cert.sh:/init-cert.sh:ro
@@ -21,7 +32,7 @@ services:
       - no-new-privileges:true
 
   traefik:
-    image: traefik:v3.5
+    image: ${TRAEFIK_IMAGE:-traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28}
     depends_on:
       traefik-init:
         condition: service_completed_successfully
@@ -68,6 +79,9 @@ services:
       - "0.0.0.0:443:443"
     networks:
       - proxy
+      # So Prometheus can scrape the metrics on :8080. Instances are already on the proxy network
+      # with Traefik, so joining monitoring exposes nothing new to them.
+      - monitoring
     restart: unless-stopped
     healthcheck:
       test: [ "CMD", "traefik", "healthcheck" ]
@@ -75,9 +89,15 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
+    logging: *loki-logging
     user: nobody:nobody
     cap_drop:
       - ALL
+    # Memory limit, so that a runaway gateway cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 99 MiB.
+    # -- Memory limit for Traefik. Raise it on a server with many instances or very many concurrent connections
+    mem_limit: ${TRAEFIK_MEMORY_LIMIT:-512m}
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 1024
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -87,6 +107,9 @@ services:
 networks:
   proxy:
     name: proxy
+    external: true
+  monitoring:
+    name: monitoring
     external: true
 
 volumes:

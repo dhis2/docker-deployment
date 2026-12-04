@@ -17,7 +17,7 @@ case $ARCH in
         ;;
 esac
 
-LOKI_DRIVER_VERSION="3.3.2"
+LOKI_DRIVER_VERSION="3.7.10"
 PLUGIN_NAME="loki"
 
 echo "Installing Docker Loki Driver plugin..."
