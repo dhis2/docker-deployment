@@ -40,8 +40,8 @@ The [OpenTelemetry Java Agent](https://opentelemetry.io/docs/zero-code/java/agen
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `TEMPO_VERSION` | `2.3.1` | Grafana Tempo version |
-| `CURL_VERSION` | `8.10.1` | curl image version for downloading the agent |
+| `TEMPO_IMAGE` | `grafana/tempo:2.10.10` with its digest | Grafana Tempo image |
+| `CURL_IMAGE` | `curlimages/curl:8.23.0` with its digest | curl image used to download the agent |
 | `OTEL_VERSION` | `2.11.0` | OpenTelemetry Java Agent version |
 | `OTEL_JAR_SHA256` | (see docker-compose.yml) | SHA256 checksum for agent JAR verification |
 

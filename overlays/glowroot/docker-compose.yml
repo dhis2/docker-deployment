@@ -10,7 +10,7 @@ services:
       JDK_JAVA_OPTIONS: "${JDK_JAVA_OPTIONS:-} -javaagent:/opt/glowroot/glowroot.jar"
 
   glowroot-init:
-    image: python:${PYTHON_VERSION:-3.13-alpine}
+    image: ${PYTHON_IMAGE:-python:3.13.18-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e}
     volumes:
       - glowroot-data:/opt/glowroot
       - ./overlays/glowroot/config/admin.json:/tmp/admin.json:ro

@@ -1,16 +1,12 @@
-x-healthcheck-options: &healthcheck-options
-  interval: 10s
-  timeout: 3s
-  retries: 3
-  start_period: 30s
-
 services:
   app:
     depends_on:
       otel-init:
         condition: service_completed_successfully
+      # Not service_healthy: the Tempo image has no shell or HTTP client to run a healthcheck with.
+      # The OpenTelemetry agent retries until Tempo accepts traces.
       tempo:
-        condition: service_healthy
+        condition: service_started
     volumes:
       - otel:/otel:ro
       # -- Instance name; set by make from PROJECT_NAME
@@ -24,7 +20,7 @@ services:
 
   # This is needed to avoid permission issues with the tempo container when running as non-root user
   tempo-init:
-    image: busybox:1.37.0
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
     volumes:
       - tempo:/var/tempo
     networks:
@@ -35,7 +31,7 @@ services:
       - no-new-privileges:true
 
   tempo:
-    image: grafana/tempo:${TEMPO_VERSION:-2.3.1}
+    image: ${TEMPO_IMAGE:-grafana/tempo:2.10.10@sha256:12b0820f13ffa10ce956b6e9acc3b03f3cffded99109be6cc09d106fe56e5d38}
     depends_on:
       tempo-init:
         condition: service_completed_successfully
@@ -46,19 +42,21 @@ services:
       - monitoring
     command: [ "-config.file=/etc/tempo/tempo.yml" ]
     restart: unless-stopped
-    healthcheck:
-      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--quiet", "--output-document=/dev/null", "http://localhost:3200/ready" ]
-      <<: *healthcheck-options
     user: nobody:nobody
     cap_drop:
       - ALL
+    # Memory limit, so that a runaway Tempo cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 518 MiB.
+    # -- Memory limit for this instance's Tempo
+    mem_limit: ${TEMPO_MEMORY_LIMIT:-2g}
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 1024
     read_only: true
     security_opt:
       - no-new-privileges:true
 
   # Downloads the OpenTelemetry Java Agent JAR for DHIS2 instrumentation
   otel-init:
-    image: curlimages/curl:${CURL_VERSION:-8.10.1}
+    image: ${CURL_IMAGE:-curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93}
     volumes:
       - otel:/otel
     environment:

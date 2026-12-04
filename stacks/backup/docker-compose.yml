@@ -1,8 +1,8 @@
 x-database-image: &database-image
-  image: postgis/postgis:${POSTGRES_VERSION:-16-master}
+  image: postgis/postgis:${POSTGRES_VERSION:-16-3.7}
 
 x-file-storage-image: &file-storage-image
-  image: rclone/rclone:${RCLONE_VERSION:-1.68}
+  image: ${RCLONE_IMAGE:-rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466}
 
 services:
   backup-database:
