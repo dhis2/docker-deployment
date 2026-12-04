@@ -8,7 +8,8 @@
 # rather than an access control.
 #
 # DNS for *.internal is resolved by CoreDNS inside the WireGuard container.
-# TLS is served using the mkcert certificate from overlays/wireguard/certs/.
+# TLS is served using the certificate that overlays/wireguard/scripts/internal-certs.sh issues
+# into the wireguard-certs volume.
 
 tls:
   certificates:
