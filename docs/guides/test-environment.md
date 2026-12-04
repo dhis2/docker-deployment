@@ -159,7 +159,7 @@ APP_HOSTNAME=test.dhis2.127-0-0-1.nip.io PROJECT_NAME=test make create-instance
 SUDO= COMPOSE_OPTS=-d PROJECT_NAME=test make start-instance
 ```
 
-`delete-instance` prompts for confirmation when run interactively. Note that recreating generates **new** passwords, so check `instances/test/.env` again.
+`delete-instance` asks for confirmation on a terminal. From a script, where nobody can answer, it refuses unless you add `CONFIRM=yes`. Note that recreating generates **new** passwords, so check `instances/test/.env` again.
 
 To keep the instance but reload its data, restore a dump instead — [backup and restore](../reference/backup-restore.md).
 

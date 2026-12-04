@@ -136,7 +136,17 @@ Some networks and DNS resolvers block it. Add entries to `/etc/hosts` as a fallb
 
 ### 404 from Traefik
 
-The route file is missing or the hostname does not match. The route file is only written once DHIS2 is healthy and `update-admin-password` has succeeded, so during a first start a 404 is expected for a few minutes. If it never appears, check the `update-admin-password` and `publish-route` logs. Otherwise check that `stacks/traefik/conf.d/<name>.yml` exists and that the `Host()` rule in it matches the name you are requesting exactly — `APP_HOSTNAME` is matched literally, with no wildcard behaviour.
+The route file is missing or the hostname does not match. The route file is only written once DHIS2 is healthy and `update-admin-password` has succeeded, so a 404 is expected while `make start-instance` is still running. Once it has returned, a 404 is not expected: `start-instance` fails with `the Traefik route for '<name>' was not published` if the route could not be written.
+
+If `stacks/traefik/conf.d/<name>.yml` is missing, read the logs of the two jobs that lead to it:
+
+```shell
+sudo docker compose --project-name <name> --env-file instances/<name>/.env logs update-admin-password publish-route
+```
+
+`cp: can't create '/conf.d/<name>.yml': Permission denied` from `publish-route` means container root cannot write to `stacks/traefik/conf.d/`. On a server provisioned with the playbook, Docker remaps container root to an unprivileged host group, and `start-instance` gives that group write access to the directory. Run `make start-instance` again rather than starting the containers with `docker compose` directly.
+
+If the file is there, check that the `Host()` rule in it matches the name you are requesting exactly — `APP_HOSTNAME` is matched literally, with no wildcard behaviour.
 
 ## Logging in
 
@@ -168,6 +178,14 @@ Both things are required: the tunnel must be **up**, and `rootCA.pem` must be in
 In Docker Desktop, disable *Settings → Resources → Network → "Use kernel networking for UDP"*. With it enabled, inbound UDP has its source address rewritten before delivery, which breaks the handshake.
 
 ## Backup and restore
+
+### `Permission denied` writing to `/backups`
+
+Container root cannot write to `backups/<name>/`. `make backup` prepares the directory for it, so this only happens when the backup containers are started some other way, or when `BACKUP_DIR` points at a directory on a filesystem that does not support changing a directory's group. Use `make backup`, and keep `BACKUP_DIR` on a local filesystem.
+
+### `Permission denied` reading a backup as the operator
+
+Expected. Backups are owned by container root and readable only by it, because they contain all of the instance's data. Use `sudo` to read or copy them.
 
 ### `Restore file /backups/... not found`
 
