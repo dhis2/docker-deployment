@@ -41,7 +41,7 @@ define confirm-destroy
 	fi
 endef
 
-.PHONY: init playwright test reinit check backup-database backup-file-storage backup restore-database restore-file-storage restore docs generate-stack-envs create-instance list-instances start-postgres start-instance start-traefik stop-traefik start-monitoring stop-monitoring start-vpn stop-vpn get-vpn-ca ensure-networks ensure-volumes check-instance-config stop-instance delete-instance stop clean config get-backup-timestamp prepare-backup-dir prune-backups
+.PHONY: init playwright test reinit check backup-database backup-file-storage backup restore-database restore-file-storage restore docs generate-stack-envs create-instance list-instances start-postgres start-instance start-traefik stop-traefik start-monitoring stop-monitoring start-vpn stop-vpn get-vpn-ca rotate-vpn-ca ensure-networks ensure-volumes check-instance-config stop-instance delete-instance stop clean config get-backup-timestamp prepare-backup-dir prune-backups
 
 init:
 	@test -d .venv || python3 -m venv .venv
@@ -275,10 +275,14 @@ delete-instance:
 COMPOSE_CMD_VPN = $(DOCKER) compose -p wireguard --env-file overlays/wireguard/.env -f overlays/wireguard/docker-compose.yml
 
 # Start the standalone WireGuard VPN (run once per server; manages certs and peer configs).
-# After first start, retrieve the rootCA.pem from the wireguard-certs Docker volume and
-# distribute to VPN clients so they trust the *.internal wildcard certificate.
+# After first start, export rootCA.pem with `make get-vpn-ca` and distribute it to VPN clients so
+# they trust the *.internal certificate.
 start-vpn: ensure-networks ensure-volumes install-loki-driver
-	$(COMPOSE_CMD_VPN) up -d wireguard wireguard-proxy
+	@# --build picks up changes to the tools image. --remove-orphans removes the mkcert container of
+	@# earlier versions, which kept the CA's private key in its filesystem.
+	$(COMPOSE_CMD_VPN) up -d --build --remove-orphans wireguard wireguard-proxy
+	@# Show what the certificate job did or warned about; `up -d` hides it.
+	@$(COMPOSE_CMD_VPN) logs --no-log-prefix internal-certs
 	# Traefik's file provider watches conf.d/ for YAML changes but NOT the cert files
 	# referenced inside them. On first launch the certs don't exist yet when Traefik
 	# starts, so touching internal.yml forces a reload that picks up the new certs.
@@ -290,8 +294,15 @@ stop-vpn:
 # Export the *.internal root CA from the wireguard-certs volume so it can be installed
 # in a client's OS / browser trust store. Writes rootCA.pem to the current directory.
 get-vpn-ca:
-	$(COMPOSE_CMD_VPN) run --rm --entrypoint cat mkcert /certs/rootCA.pem > rootCA.pem
+	$(COMPOSE_CMD_VPN) run --rm --entrypoint cat internal-certs /certs/rootCA.pem > rootCA.pem
 	@echo "Wrote rootCA.pem - install it in your OS trust store, then restart your browser."
+
+# Replace the *.internal CA and certificate with new ones. Use it before the certificate expires,
+# or to retire a CA issued by an earlier version of this stack. Every VPN client then has to
+# install the new rootCA.pem (make get-vpn-ca) and should remove the old CA from its trust store.
+rotate-vpn-ca: ensure-volumes
+	$(COMPOSE_CMD_VPN) run --rm --build -e ROTATE=yes internal-certs
+	touch stacks/traefik/conf.d/internal.yml
 
 INSTANCES = $(patsubst instances/%/.env,%,$(wildcard instances/*/.env))
 

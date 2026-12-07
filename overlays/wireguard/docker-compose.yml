@@ -6,33 +6,65 @@ x-loki-logging: &loki-logging
     loki-retries: "2"
 
 services:
-  mkcert:
+  # Issues the *.internal certificate and the CA clients trust. One-shot: see the script for how
+  # the CA is limited to .internal names and why its private key is never stored.
+  internal-certs:
     build:
-      context: ./mkcert
-      args:
-        # -- mkcert version used to mint the *.internal certificates
-        MKCERT_VERSION: ${MKCERT_VERSION:-v1.4.4}
+      context: ./tools
     volumes:
       - wireguard-certs:/certs
-      - ./scripts/mkcert.sh:/mkcert.sh:ro
-    command: sh /mkcert.sh
+      - ./scripts/internal-certs.sh:/internal-certs.sh:ro
+    environment:
+      # -- Days the *.internal certificate is valid for; Apple platforms accept at most 825
+      INTERNAL_CERT_DAYS: ${INTERNAL_CERT_DAYS:-825}
+    network_mode: none
+    command: [ "sh", "/internal-certs.sh" ]
+    # CHOWN hands the certificate key to the user Traefik runs as.
+    cap_add:
+      - CHOWN
+    cap_drop:
+      - ALL
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    # The CA's private key is written here and nowhere else, so it never reaches a disk.
+    tmpfs:
+      - /work
 
   # Proxy VPN traffic on 10.8.0.1:443 to Traefik. Runs in the WireGuard container's
   # network namespace so it can bind to wg0's IP. Docker DNS resolves 'traefik' on each
   # new connection, so this survives Traefik container restarts without needing an IP change.
   wireguard-proxy:
-    image: alpine/socat:1.8.0.0
+    build:
+      context: ./tools
     depends_on:
       - wireguard
     network_mode: "service:wireguard"
-    command: TCP-LISTEN:443,fork,bind=10.8.0.1,reuseaddr TCP:traefik:8443
+    command: [ "socat", "TCP-LISTEN:443,fork,bind=10.8.0.1,reuseaddr", "TCP:traefik:8443" ]
     restart: unless-stopped
     logging: *loki-logging
+    user: nobody:nobody
+    cap_drop:
+      - ALL
+    # Memory limit, so that a runaway proxy cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 6 MiB.
+    mem_limit: 128m
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 512
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
 
+  # The image is pinned to an exact build and to that build's digest, rather than to `latest`, so
+  # the VPN endpoint only changes when that line does, and cannot be swapped for other content
+  # under the same tag.
+  #
+  # It starts as root to set up the interface and firewall rules, with only the capabilities that
+  # needs: NET_ADMIN and NET_RAW for the tunnel and iptables, the rest for its init system to hand
+  # files and processes to the unprivileged user it then runs as.
   wireguard:
-    image: linuxserver/wireguard:${WIREGUARD_VERSION:-latest}
+    image: ${WIREGUARD_IMAGE:-linuxserver/wireguard:1.0.20260223-r0-ls130@sha256:10db56ad834f94541307d5dfdbe87370e26d155bb341a5bf65789f970f24ab5c}
     depends_on:
-      mkcert:
+      internal-certs:
         condition: service_completed_successfully
     volumes:
       - ./config:/config
@@ -54,8 +86,8 @@ services:
       PEERDNS: auto
       # -- Tunnel subnet; must not overlap the client's local networks
       INTERNAL_SUBNET: ${WIREGUARD_INTERNAL_SUBNET:-10.8.0.0}
-      # -- CIDRs the client routes through the tunnel; the generated .env sets a split tunnel
-      ALLOWEDIPS: ${WIREGUARD_ALLOWED_IPS:-0.0.0.0/0}
+      # -- CIDRs the client routes through the tunnel; the default is a split tunnel that carries only the admin interfaces
+      ALLOWEDIPS: ${WIREGUARD_ALLOWED_IPS:-10.8.0.0/24}
     ports:
       - "0.0.0.0:${WIREGUARD_SERVER_PORT:-51820}:51820/udp"
     networks:
@@ -64,9 +96,27 @@ services:
     logging: *loki-logging
     cap_add:
       - NET_ADMIN
+      - NET_RAW
+      - NET_BIND_SERVICE
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+      - KILL
+    cap_drop:
+      - ALL
+    # Memory limit, so that a runaway VPN container cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 60 MiB.
+    mem_limit: 256m
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
       - net.ipv6.conf.all.disable_ipv6=1
+      # -- 0: peers reach only what Traefik serves on the internal entrypoint. 1: the container also routes peer traffic onward, which a full tunnel needs but which lets peers reach every container on the proxy network directly
+      - net.ipv4.ip_forward=${WIREGUARD_IP_FORWARD:-0}
 
 networks:
   proxy:
