@@ -30,11 +30,18 @@ With continued development, testing and configuration, the project is intended t
 You need:
 
 - **A dedicated host** running Ubuntu 24.04 or 26.04 (see NOTE below) — a VM or bare metal, reachable over SSH with a sudo-capable user (`ubuntu` by default). Nothing else should be competing for ports 80 and 443.
-- **Ansible on your own machine**, plus this repository checked out locally, to run the provisioning playbook.
+- **Ansible on your own machine**, plus this repository checked out locally, to run the provisioning playbook. `make venv` in `server-provisioning/` installs the Ansible version this repository is tested with into a virtualenv there, and `make provision` uses it. It needs Python 3 on your machine.
+- **A WireGuard client** on the machine you will administer from, for [step 5](#step-5--put-admin-interfaces-behind-the-vpn). Grafana and Glowroot are only reachable through the VPN, so without a client you cannot complete or verify that step.
 - **Network access to GitHub** from your machine: provisioning installs the pinned `sre.server` baseline collection with `ansible-galaxy` before it touches the server.
 - **A domain name**, with DNS you can edit. See [DNS and hostnames](#dns-and-hostnames) below.
 - **An email address** for Let's Encrypt registration.
 - **Inbound firewall rules** at your cloud provider allowing TCP 822 (SSH), 80 and 443, plus UDP 51820 for WireGuard. Keep TCP 22 open as well until [step 1](#step-1--provision-the-server) has moved SSH to 822.
+
+> [!WARNING]
+> Two things lock you out or stall the first run, and neither can be fixed from inside the playbook:
+>
+> - **Do not connect as `root`.** Provisioning turns off SSH login for `root`, so a run as `root` succeeds and then cannot log in again. Use an ordinary account that can `sudo`, such as the `ubuntu` user of a cloud image.
+> - **On Ubuntu 26.04, if that account needs a sudo password**, add `ansible_become_exe=sudo.ws` under `[servers:vars]` in the inventory. 26.04's default `sudo` shows its password prompt in a form Ansible does not recognise, and every task then times out. Accounts with passwordless sudo are not affected.
 
 > [!NOTE]
 > The requirement for a Ubuntu host is based on the requirements of the provisioning tool in Step 1 below. The Ansible provisioning tool has been tested on Ubuntu 24.04. If you are provisioning your server differently you have more freedom over the host OS.
@@ -74,9 +81,12 @@ Give Ansible access, then run it:
 
 ```shell
 ssh-copy-id ubuntu@203.0.113.10
+make venv                                                    # once: installs the pinned Ansible
 printf '%s' 'YOUR_SUDO_PASSWORD' > ./.ansible_become_pass   # gitignored
 make provision
 ```
+
+If the account's `sudo` needs no password, as on most cloud images, skip the `printf` line. An empty or missing `.ansible_become_pass` is fine.
 
 The first run connects on port 22 and moves SSH to port 822. It keeps 22 open alongside 822, so the run never cuts off its own connection, and ends by reporting that the move is not finished. Uncomment `ansible_port=822` in `inventory/production.ini` and run it again, which closes 22:
 
@@ -96,6 +106,8 @@ ls /opt/dhis2/Makefile                        # repository checked out
 ```
 
 The deploy directory is pinned to `/opt/dhis2` in the playbook and cannot be overridden from `group_vars`. **Everything from here on runs on the server, in `/opt/dhis2`.**
+
+The playbook checks out the `development-2.0` branch of this repository, the one this guide describes.
 
 Defaults can be adjusted in `inventory/group_vars/all.yml` — a dedicated operator account, a different repository branch. The file has to sit next to the inventory: Ansible reads `group_vars` adjacent to the inventory or the playbook and silently ignores it anywhere else. The defaults match this guide, so you can skip it entirely. See [server-provisioning/README.md](../../server-provisioning/README.md) for the full variable list.
 
@@ -120,7 +132,7 @@ GEN_LETSENCRYPT_ACME_EMAIL=ops@example.com make generate-stack-envs
 > LETSENCRYPT_ACME_CASERVER=https://acme-staging-v02.api.letsencrypt.org/directory
 > ```
 >
-> Once the whole guide works end to end, set it back to `https://acme-v02.api.letsencrypt.org/directory` and re-run `make start-traefik` to get trusted certificates. See [TLS certificates](../reference/tls.md).
+> Once the whole guide works end to end, switch to the production CA as described in [step 7](#step-7---switch-to-trusted-certificates). Changing the setting alone is not enough: Traefik keeps serving the staging certificate it already has.
 
 Start both stacks, detached:
 
@@ -131,6 +143,8 @@ sudo docker ps
 ```
 
 **Verify:** `traefik` and the monitoring containers — grafana, prometheus, loki, node-exporter, cadvisor — are all `Up`.
+
+Until the VPN is started in step 5, Traefik's log repeats an error about `internal.crt`. That is expected: the certificate for the `*.internal` hostnames is only issued when the VPN first starts.
 
 Traefik watches `stacks/traefik/conf.d/` for route changes and Prometheus watches `stacks/monitoring/targets/` for scrape targets. Neither needs restarting when you add or remove an instance.
 
@@ -165,9 +179,9 @@ COMPOSE_OPTS=-d PROJECT_NAME=prod make start-instance
 
 This creates a `prod-db` network, starts PostgreSQL and waits for it to become healthy, writes the two Prometheus target files, and then starts DHIS2 along with the profiling and Glowroot containers. The Traefik route is written only after DHIS2 is healthy and the admin password has been set. The Loki log driver plugin is installed if it is missing. The first start needs GitHub access, to fetch the OpenTelemetry Java agent.
 
-**Verify:** the target files `stacks/monitoring/targets/dhis2/prod.json` and `stacks/monitoring/targets/postgres/prod.json` have been written, and `sudo docker ps` shows the app, database, `postgres-exporter` and `tempo` containers for the instance. The route file `stacks/traefik/conf.d/prod.yml` appears once DHIS2 has finished initialising.
+The command returns once DHIS2 is healthy, the admin password is set and the route is published. First-run initialisation on a blank database takes a few minutes, because DHIS2 is creating its schema, so expect it to sit there for a while. If the route cannot be published it ends with an error instead of reporting success.
 
-First-run initialisation on a blank database takes a few minutes — DHIS2 is creating its schema. Health checks are not enforced for the first 120 seconds. Then:
+**Verify:** the command exits without an error, the target files `stacks/monitoring/targets/dhis2/prod.json` and `stacks/monitoring/targets/postgres/prod.json` and the route file `stacks/traefik/conf.d/prod.yml` have been written, and `sudo docker ps` shows the app, database, `postgres-exporter` and `tempo` containers for the instance. Then:
 
 ```shell
 curl -I https://dhis2.example.com/login.html
@@ -229,11 +243,36 @@ An untested backup is not a backup. Do this before the deployment carries anythi
 PROJECT_NAME=prod make backup
 ```
 
-**Verify:** two files appear under `backups/prod/` — a database dump and a file storage archive — both non-empty.
+**Verify:** a database dump and a file storage directory appear under `backups/prod/`, both non-empty, with the same timestamp in their names. They hold all of the instance's data, so they are readable by `root` only: look at them with `sudo ls -l backups/prod/`.
 
 Then **test the restore path**, on a throwaway instance rather than your production one. Create a second instance, restore the dump into it, and confirm the data is there. [Backup and restore](../reference/backup-restore.md) has the commands; the [test environment guide](test-environment.md) covers standing up a disposable instance for exactly this.
 
-Schedule `make backup` from cron or a systemd timer, and copy the resulting files **off the host**. Backups sitting on the same disk as the database do not protect you from losing that disk. Neither scheduling nor off-host copying is automated by this repository — you must set them up yourself.
+Schedule `make backup` from cron or a systemd timer, and copy the resulting files **off the host**, encrypted. Backups sitting on the same disk as the database do not protect you from losing that disk. Neither scheduling nor off-host copying is automated by this repository — you must set them up yourself.
+
+Old backups are not deleted by themselves. Every run adds a full copy, and a full disk stops PostgreSQL and DHIS2. `PROJECT_NAME=prod BACKUP_KEEP_DAYS=14 make prune-backups` removes the ones older than 14 days.
+
+[Backup and restore](../reference/backup-restore.md#making-it-a-real-backup-strategy) has a cron example covering all of it.
+
+## Step 7 - Switch to trusted certificates
+
+If you followed the advice in step 2, the instance is still serving a Let's Encrypt **staging** certificate. Now that everything works, move to the production CA.
+
+Set this in `stacks/traefik/.env`:
+
+```dotenv
+LETSENCRYPT_ACME_CASERVER=https://acme-v02.api.letsencrypt.org/directory
+```
+
+Traefik stores the certificates it has been issued and keeps using them, so the staging certificate has to go. Stop Traefik together with its certificate volume, and start it again:
+
+```shell
+make stop-traefik DOWN_OPTS=--volumes
+COMPOSE_OPTS=-d make start-traefik
+```
+
+Every instance is unreachable for the few seconds this takes. The `*.internal` certificates of the VPN are in a different volume and are not affected.
+
+**Verify:** `curl -I https://dhis2.example.com/login.html` succeeds without `-k`, and the browser shows a certificate issued by Let's Encrypt, without *(STAGING)* in the issuer name. See [TLS certificates](../reference/tls.md) if it does not.
 
 ## Running the deployment
 
@@ -293,6 +332,8 @@ To destroy an instance's data as well — irreversible:
 ```shell
 PROJECT_NAME=prod make delete-instance
 ```
+
+It asks for confirmation. From a script, where nobody can answer, it refuses unless `CONFIRM=yes` is added.
 
 ## What to read next
 

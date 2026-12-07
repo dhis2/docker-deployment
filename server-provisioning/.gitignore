@@ -12,5 +12,8 @@ inventory/group_vars/all.yml
 # Ansible runtime artifacts
 .ansible/
 
+# The pinned Ansible, installed by `make venv`
+.venv/
+
 # The sre.server collection, installed by `make collections` from ../requirements.yml
 collections/

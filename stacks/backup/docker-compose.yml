@@ -47,6 +47,21 @@ services:
     profiles:
       - backup
 
+  prune-backups:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    volumes:
+      - ${BACKUP_DIR}:/backups
+      - ./scripts/prune-backups.sh:/prune-backups.sh:ro
+    environment:
+      # -- Backups older than this many days are deleted by `make prune-backups`
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-}
+    network_mode: none
+    entrypoint: [ "/bin/sh", "/prune-backups.sh" ]
+    profiles:
+      - backup
+    security_opt:
+      - no-new-privileges:true
+
   restore-database:
     volumes:
       - ${BACKUP_DIR}:/backups:ro

@@ -43,6 +43,20 @@
 |----------|-------------|---------------|
 | `POSTGRES_VERSION` |  | `16-master` |
 
+### Service: publish-route
+
+#### Volumes
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `COMPOSE_PROJECT_NAME` |  | `-` |
+
+#### Command
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `COMPOSE_PROJECT_NAME` |  | `-` |
+
 ### Service: create-monitoring-user
 
 #### Environment
@@ -212,6 +226,20 @@
 |----------|-------------|---------------|
 | `RCLONE_VERSION` |  | `1.68` |
 
+### Service: prune-backups
+
+#### Volumes
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `BACKUP_DIR` | Host directory for this instance's backups (./backups/<PROJECT_NAME>) | `-` |
+
+#### Environment
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `BACKUP_KEEP_DAYS` | Backups older than this many days are deleted by `make prune-backups` | `-` |
+
 ### Service: restore-database
 
 #### Volumes
@@ -332,6 +360,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
+| `COMPOSE_PROJECT_NAME` | Instance name; set by make from PROJECT_NAME | `-` |
 | `COMPOSE_PROJECT_NAME` | Instance name; set by make from PROJECT_NAME | `-` |
 | `COMPOSE_PROJECT_NAME` | Instance name; set by make from PROJECT_NAME | `-` |
 

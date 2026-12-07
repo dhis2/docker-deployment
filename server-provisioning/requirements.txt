@@ -1,0 +1,3 @@
+# Ansible for the control machine, installed into ./.venv by `make venv`.
+# Pinned so that two operators, or two runs a year apart, provision with the same Ansible.
+ansible-core==2.22.0

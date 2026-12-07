@@ -12,6 +12,8 @@ What each `make` target does, and what it changes on disk and in Docker.
 | `COMPOSE_OPTS`          | —                    | `start-*` targets         | Appended to `docker compose up`, so it takes that command's own options — `-d` to detach, `--force-recreate`, `--no-deps`. It cannot add compose files: `-f` is a global flag on `docker compose` and has to precede `up`. |
 | `BACKUP_DIR`            | `./backups/<name>`   | Backup and restore        | Where dumps are written and read from.                                                                      |
 | `BACKUP_TIMESTAMP`      | UTC timestamp        | Backup                    | Overrides the generated filename stem.                                                                      |
+| `BACKUP_KEEP_DAYS`      | none                 | `prune-backups`           | Backups older than this many days are deleted. Required by that target.                                     |
+| `CONFIRM`               | none                 | `delete-instance`, `clean` | Set to `yes` to skip the confirmation. Required when there is no terminal to ask on.                       |
 | `DB_RESTORE_FILE`       | —                    | `restore-database`        | Dump filename, relative to `BACKUP_DIR`.                                                                    |
 | `FILE_STORAGE_RESTORE_SOURCE_DIR` | —          | `restore-file-storage`    | File storage archive directory, relative to `BACKUP_DIR`.                                                   |
 
@@ -65,7 +67,7 @@ The three `.env` files created by `generate-stack-envs` are written `0600` and c
 | `create-instance`  | Generates `instances/<name>/.env` with passwords and the given `APP_HOSTNAME`, and copies `config/dhis2/` and `config/postgresql/` into `instances/<name>/`. Refuses to run if either already exists. No containers are started. |
 | `start-instance`   | See [below](#what-start-instance-does).                                                                                                        |
 | `stop-instance`    | Brings the app, overlay and database containers down, removes the `<name>-db` network, and deletes the Traefik route and both Prometheus target files. Volumes and `instances/<name>/` are kept. |
-| `delete-instance`  | Everything `stop-instance` does, plus removing the data volumes and the `instances/<name>/` directory. **Irreversible.** Prompts for confirmation when run interactively. |
+| `delete-instance`  | Everything `stop-instance` does, plus removing the data volumes and the `instances/<name>/` directory. **Irreversible.** Asks for confirmation on a terminal. Without one, as in cron or a script, it refuses unless `CONFIRM=yes` is set. |
 | `list-instances`   | Prints every configured instance with its hostname and running container count.                                                                |
 | `start-postgres`   | Runs `check-instance-config`, creates the `<name>-db` network and starts only PostgreSQL, waiting for health. A prerequisite of `start-instance`. |
 | `check-instance-config` | Fails if the instance does not exist, or if `instances/<name>/postgresql/` is missing `postgresql.conf`, `pg_hba.conf` or `conf.d/`, printing the fix. Changes nothing. Run by `start-postgres`. |
@@ -78,7 +80,7 @@ Act on every instance in `instances/` and all shared stacks at once.
 | Target  | What it does |
 |:--|:--|
 | `stop`  | Runs `stop-instance` for every instance, then `stop-vpn`, `stop-monitoring` and `stop-traefik`. All volumes and `instances/*/` are kept. |
-| `clean` | Like `stop`, but also removes every volume: each instance's data, monitoring data, Traefik certificates and the `*.internal` certificates. `instances/*/`, the stack `.env` files and the VPN peer configurations are kept, so everything can be started again from scratch. **Irreversible.** Prompts when interactive. |
+| `clean` | Like `stop`, but also removes every volume: each instance's data, monitoring data, Traefik certificates and the `*.internal` certificates. `instances/*/`, the stack `.env` files and the VPN peer configurations are kept, so everything can be started again from scratch. **Irreversible.** Asks for confirmation on a terminal, and refuses without one unless `CONFIRM=yes` is set. |
 
 ### What `start-instance` does
 
@@ -111,7 +113,9 @@ The containers started for each instance are the application, PostgreSQL, `postg
 
 `update-admin-password` runs on **every** start, re-applying `DHIS2_ADMIN_PASSWORD` from the env file. This is what makes it safe to restore a database dump that carries its own users and still log in with a password you know. It also means a password you change inside DHIS2 is reset on the next `start-instance` unless you update the env file too.
 
-The public route is not published until `update-admin-password` has succeeded, so the instance is never reachable from the internet with the default `admin` / `district` credentials. `start-instance` removes the route before starting, and `publish-route` writes it again once the password is set. If `update-admin-password` fails, the instance keeps running but stays unrouted.
+The public route is not published until `update-admin-password` has succeeded, so the instance is never reachable from the internet with the default `admin` / `district` credentials. `start-instance` removes the route before starting, and `publish-route` writes it again once the password is set. If `update-admin-password` fails, the instance keeps running but stays unrouted. If `publish-route` itself fails, `start-instance` exits with an error instead of reporting success for an instance nobody can reach.
+
+`publish-route` writes the route as container root. On a server where Docker remaps container root to an unprivileged host user, which the provisioning playbook sets up, that user cannot write to a directory the operator owns. `start-instance` therefore runs `scripts/grant-container-write.sh` first, which gives `stacks/traefik/conf.d/` to the group container root maps to. `make backup` does the same for `backups/<name>/`.
 
 Starting an instance is idempotent. Running `start-instance` against a running instance reconciles it with its configuration, which is how you apply a configuration change.
 
