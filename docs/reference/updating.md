@@ -131,9 +131,21 @@ Changes that need a step from you when you update a server set up from an earlie
 
 ### Instances
 
+- **Tempo moves from 2.3 to 2.10** and cannot open the traces the old version stored. After the update its container restarts over and over, and `sudo docker ps` shows it as `Restarting`. DHIS2 keeps running, but no traces are collected. Traces are only kept for an hour, so nothing of value is lost by starting Tempo on an empty volume. Do this for each instance:
+
+    ```shell
+    sudo docker rm --force <name>-tempo-1 <name>-tempo-init-1
+    sudo docker volume rm <name>_tempo
+    COMPOSE_OPTS=-d PROJECT_NAME=<name> make start-instance
+    ```
+
+    This does not restart DHIS2.
+
 - **`POSTGRES_VERSION`** stays at whatever the instance's `.env` says. If that is `16-master`, the database runs a development build of PostGIS. Moving it to a release tag such as `16-3.7` puts an older PostGIS library under an existing database, so try it on a restored copy first.
 - **Secure cookies.** Add `server.https = on` to `instances/<name>/dhis2/dhis.conf` and restart the instance. New instances get it automatically.
 - **`encryption.password`.** New instances get their own key. An existing instance has been encrypting with DHIS2's built-in key. Setting a key now makes whatever it already encrypted unreadable, so only add `encryption.password` to an existing instance's `dhis.conf` if you are prepared to enter those secrets again.
+
+- **Take back earlier permission workarounds.** `start-instance` now gives container root the access it needs to `stacks/traefik/conf.d/` by itself, but it does not remove access that was added by hand. If you made that directory writable for everyone to get a route published, undo it: `chmod o-w stacks/traefik/conf.d`. Any account on the server could otherwise add a route to Traefik.
 
 ### Backups
 
