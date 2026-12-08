@@ -41,7 +41,7 @@ You need:
 > Two things lock you out or stall the first run, and neither can be fixed from inside the playbook:
 >
 > - **Do not connect as `root`.** Provisioning turns off SSH login for `root`, so a run as `root` succeeds and then cannot log in again. Use an ordinary account that can `sudo`, such as the `ubuntu` user of a cloud image.
-> - **On Ubuntu 26.04, if that account needs a sudo password**, add `ansible_become_exe=sudo.ws` under `[servers:vars]` in the inventory. 26.04's default `sudo` shows its password prompt in a form Ansible does not recognise, and every task then times out. Accounts with passwordless sudo are not affected.
+> - **On Ubuntu 26.04, if that account needs a sudo password**, provision with the Ansible version this repository pins, which `make venv` installs in [step 1](#step-1--provision-the-server). 26.04's default `sudo` shows its password prompt in a form that older Ansible versions do not recognise, and every task then times out. If you have to use an older Ansible, add `ansible_become_exe=sudo.ws` under `[servers:vars]` in the inventory. Accounts with passwordless sudo are not affected.
 
 > [!NOTE]
 > The requirement for a Ubuntu host is based on the requirements of the provisioning tool in Step 1 below. The Ansible provisioning tool has been tested on Ubuntu 24.04. If you are provisioning your server differently you have more freedom over the host OS.
@@ -142,7 +142,9 @@ COMPOSE_OPTS=-d make start-monitoring
 sudo docker ps
 ```
 
-**Verify:** `traefik` and the monitoring containers — grafana, prometheus, loki, node-exporter, cadvisor — are all `Up`.
+**Verify:** `traefik` and the monitoring containers — grafana, prometheus, loki, node-exporter — are all `Up`.
+
+Per-container metrics are an extra you switch on yourself, because the component that collects them needs root-equivalent access to Docker. [Monitoring](../reference/monitoring.md#container-metrics-with-cadvisor) explains the trade-off.
 
 Until the VPN is started in step 5, Traefik's log repeats an error about `internal.crt`. That is expected: the certificate for the `*.internal` hostnames is only issued when the VPN first starts.
 
@@ -164,7 +166,8 @@ Now **review that env file before starting anything**. In particular:
 
 - **`DHIS2_ADMIN_PASSWORD`** — generated for you. This is how you will log in; note it somewhere safe.
 - **`DHIS2_VERSION`** — the default is the latest stable release line at the time this repository was last updated, not whatever is newest today, so confirm it is the version you mean to deploy. Pin it to the exact version, for example `43.0.0`, rather than a major-version tag that moves under you. See [DHIS2 versions and upgrades](../reference/dhis2-versions.md).
-- **`POSTGRES_VERSION`** — likewise.
+- **`POSTGRES_VERSION`**: a PostGIS image tag in the form `<PostgreSQL major>-<PostGIS minor>`, for example `16-3.7`. Keep it on a release tag like that. The `-master` tags are nightly development builds of PostGIS and do not belong in production.
+- **`DHIS2_ENCRYPTION_PASSWORD`**: generated for you. DHIS2 encrypts the secrets it stores in the database with it. Never change it once the instance holds data, and back it up with the database, see [step 6](#step-6--set-up-and-test-backups).
 
 Every variable is documented in [environment variables](../reference/environment-variables.md). Because the file holds credentials, `create-instance` writes it `0600`, readable only by its owner.
 
@@ -249,7 +252,10 @@ Then **test the restore path**, on a throwaway instance rather than your product
 
 Schedule `make backup` from cron or a systemd timer, and copy the resulting files **off the host**, encrypted. Backups sitting on the same disk as the database do not protect you from losing that disk. Neither scheduling nor off-host copying is automated by this repository — you must set them up yourself.
 
-Old backups are not deleted by themselves. Every run adds a full copy, and a full disk stops PostgreSQL and DHIS2. `PROJECT_NAME=prod BACKUP_KEEP_DAYS=14 make prune-backups` removes the ones older than 14 days.
+Two more things belong to this step:
+
+- **Back up `instances/prod/.env` with the dumps.** It holds `DHIS2_ENCRYPTION_PASSWORD`, without which the secrets stored in a restored database cannot be read.
+- **Delete old backups.** Every run adds a full copy, and a full disk stops PostgreSQL and DHIS2. `PROJECT_NAME=prod BACKUP_KEEP_DAYS=14 make prune-backups` removes the ones older than 14 days.
 
 [Backup and restore](../reference/backup-restore.md#making-it-a-real-backup-strategy) has a cron example covering all of it.
 
@@ -302,7 +308,10 @@ The defaults are not tuned for your hardware or your data. This is one of the ar
 
 - **PostgreSQL** — memory, connections and logging, set per instance in `instances/<name>/postgresql/conf.d/`. See [PostgreSQL configuration](../reference/postgresql.md).
 - **DHIS2** — `instances/<name>/dhis2/dhis.conf`, including connection pool sizing.
-- **Container resources** — no CPU or memory limits are applied by default, so instances on a shared host can starve each other.
+- **Container resources** — every container has a limit on the number of processes it can start, and every supporting container (Traefik, the monitoring stack, Tempo, the exporters, the VPN) has a memory limit, so that none of them can take memory away from DHIS2 and PostgreSQL. [Monitoring](../reference/monitoring.md#memory-limits) lists them and how to raise one.
+
+    DHIS2 and PostgreSQL themselves have **no** memory or CPU limit by default, so instances on a shared host can still starve each other. Their right size depends on your data and your server, and a limit that is too low is worse than none: the database gets killed. Set `DHIS2_MEMORY_LIMIT`, `DHIS2_CPU_LIMIT`, `POSTGRES_MEMORY_LIMIT` and `POSTGRES_CPU_LIMIT` in `instances/<name>/.env`, for example `DHIS2_MEMORY_LIMIT=8g` and `DHIS2_CPU_LIMIT=4`, once you know what the instance needs. Two things to keep in mind: Java sizes its heap from the memory limit, a quarter of it unless you say otherwise in `JDK_JAVA_OPTIONS`, and PostgreSQL's limit has to stay well above `shared_buffers` (2 GB in the shipped configuration) plus its working memory.
+- **Tomcat's in-memory directories**: DHIS2 buffers uploads and imports in a temporary directory that lives in memory, limited to 512 MB, and Tomcat's access log lives in a second one, limited to 128 MB. Set `TOMCAT_TEMP_SIZE` or `TOMCAT_LOGS_SIZE`, in bytes, in `instances/<name>/.env` if imports fail for lack of space. The access log is only cleared when the instance restarts.
 
 ### Upgrading DHIS2
 
@@ -316,6 +325,10 @@ COMPOSE_OPTS=-d PROJECT_NAME=prod make start-instance
 ```
 
 Skipping versions is fine, but the requirements of the releases you skip still apply. Read the release notes from your current version through to the target, and rehearse the upgrade against a copy of your database in a throwaway instance first. [DHIS2 versions and upgrades](../reference/dhis2-versions.md) covers both, along with pinning and the moving-tag caveat.
+
+### Keeping the rest up to date
+
+DHIS2 is not the only software here that needs security fixes. Traefik faces the internet, and the monitoring and VPN images, Docker and the host all get them too. Nothing updates them by itself, so put a regular date in the calendar. [Updating](../reference/updating.md) has the routine.
 
 ### Keeping an eye on it
 
@@ -339,5 +352,6 @@ It asks for confirmation. From a script, where nobody can answer, it refuses unl
 
 - [Instance lifecycle](../reference/instance-lifecycle.md) — the full `make` interface.
 - [Backup and restore](../reference/backup-restore.md) — get this scheduled and tested.
+- [Updating](../reference/updating.md): the routine that keeps the stacks and the host patched.
 - [Monitoring](../reference/monitoring.md) — retention settings and what is being collected.
 - [Troubleshooting](../reference/troubleshooting.md) — when something does not come up.

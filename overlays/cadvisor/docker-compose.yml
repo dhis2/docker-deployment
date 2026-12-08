@@ -1,0 +1,72 @@
+# Opt-in overlay for the monitoring stack: per-container CPU, memory and network metrics from
+# cAdvisor, a Prometheus scrape job for them and the Grafana dashboard that shows them.
+#
+# It is not part of the default deployment because of what cAdvisor needs. To tell containers apart
+# by name it asks Docker, through the Docker socket, and whoever can talk to that socket can become
+# root on the host. An attacker who got code running inside this container would therefore own the
+# server and every instance on it. Nothing else in this repository is given that socket.
+#
+# Turn it on in stacks/monitoring/.env, then run `make start-monitoring`:
+#
+#   CADVISOR_ENABLED=true
+#
+# Paths in this file are relative to stacks/monitoring/, the directory of the stack it extends.
+
+services:
+  # Root in the host's user namespace, because the sockets belong to host root. It is not
+  # privileged: no capabilities, a read-only root filesystem and read-only mounts, and it is
+  # reachable from the monitoring stack's internal network only.
+  #
+  # It also gets containerd's socket. Where Docker keeps images in containerd (storage driver
+  # "overlayfs", the default of a fresh Docker 29 without userns-remap), cAdvisor refuses to use
+  # Docker at all without it, and every container then shows up as a cgroup path with no name. The
+  # directory is mounted rather than the socket, so a host without it gets an empty directory
+  # instead of a failed start.
+  cadvisor:
+    image: ${CADVISOR_IMAGE:-ghcr.io/google/cadvisor:v0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916}
+    volumes:
+      - /:/rootfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /run/containerd:/run/containerd:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    networks:
+      - monitoring_internal
+    command:
+      - --disable_metrics=disk,referenced_memory
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--quiet", "--output-document=/dev/null", "http://localhost:8080/metrics" ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    cap_drop:
+      - ALL
+    # Memory limit, so that a runaway cAdvisor cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 167 MiB.
+    mem_limit: 512m
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 512
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    userns_mode: "host"
+
+  grafana:
+    volumes:
+      - ../../overlays/cadvisor/dashboards:/var/lib/grafana/dashboards/cadvisor:ro
+
+  prometheus:
+    configs:
+      - source: cadvisor_scrape_config
+        target: /etc/prometheus/scrape.d/cadvisor.yml
+        mode: 444
+
+configs:
+  cadvisor_scrape_config:
+    content: |
+      scrape_configs:
+        - job_name: 'cadvisor'
+          static_configs:
+            - targets: [ 'cadvisor:8080' ]

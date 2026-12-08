@@ -34,7 +34,7 @@ SUDO= COMPOSE_OPTS=-d make start-monitoring
 docker ps
 ```
 
-**Verify:** `traefik` and the monitoring containers — grafana, prometheus, loki, node-exporter, cadvisor — are `Up`, and `docker network ls` shows the shared `proxy` and `monitoring` networks.
+**Verify:** `traefik` and the monitoring containers — grafana, prometheus, loki, node-exporter — are `Up`, and `docker network ls` shows the shared `proxy` and `monitoring` networks.
 
 The monitoring stack is optional for testing. Start it if you want metrics and, more usefully, all instances' logs collected in one place; skip `start-monitoring` to save a few hundred megabytes of RAM.
 

@@ -1,0 +1,70 @@
+# Dependabot opens a pull request when a newer version exists of something this repository pins:
+# container images (tag and digest), the Ansible used for provisioning, GitHub Actions and
+# pre-commit hooks. Nothing here updates a running server. Operators get the new versions by
+# updating their checkout, see docs/reference/updating.md.
+#
+# GitHub reads this file from the default branch only. Until development-2.0 is merged it has to be
+# on master to have any effect, and target-branch sends the pull requests to development-2.0.
+# TODO: remove the target-branch lines when development-2.0 is merged into master.
+#
+# Not covered, because Dependabot cannot read them. Update these by hand, see the same document:
+# - the Loki log driver plugin (scripts/install-loki-driver.sh)
+# - the OpenTelemetry and Glowroot Java agents and their checksums (overlays/profiling, overlays/glowroot)
+# - the server-baseline collection (requirements.yml)
+# - the busybox image named in scripts/grant-container-write.sh
+# - PostgreSQL and DHIS2, whose versions each operator chooses per instance
+
+version: 2
+
+updates:
+  # Image references in the compose files. An image is only picked up when the whole reference is
+  # written out, either literally or as the default of a variable: ${NAME_IMAGE:-repository:tag@digest}.
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /stacks/*
+      - /overlays/*
+    target-branch: development-2.0
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+
+  # The base image of the VPN tools image.
+  - package-ecosystem: docker
+    directory: /overlays/wireguard/tools
+    target-branch: development-2.0
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+
+  # The Ansible version used by `make provision`.
+  - package-ecosystem: pip
+    directory: /server-provisioning
+    target-branch: development-2.0
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: development-2.0
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: pre-commit
+    directory: /
+    target-branch: development-2.0
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope

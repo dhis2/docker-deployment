@@ -25,6 +25,25 @@
 | `POSTGRES_DB_USERNAME` | Database username | `-` |
 | `POSTGRES_DB_PASSWORD` | Database password | `-` |
 | `SYSTEM_AUDIT_ENABLED` | Enable system audit logging | `off` |
+| `DHIS2_ENCRYPTION_PASSWORD` | Key DHIS2 encrypts the secrets it stores in the database with, at least 24 characters. Read by dhis.conf | `-` |
+
+#### Cpus
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `DHIS2_CPU_LIMIT` | CPU limit for DHIS2 in cores, for example 4. 0 means no limit | `0` |
+
+#### Mem_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `DHIS2_MEMORY_LIMIT` | Memory limit for DHIS2, for example 8g. 0 means no limit. Java sizes its heap from this limit | `0` |
+
+#### Pids_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `DHIS2_PIDS_LIMIT` | Upper limit on DHIS2's processes and threads | `4096` |
 
 ### Service: update-admin-password
 
@@ -41,7 +60,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `POSTGRES_VERSION` |  | `16-master` |
+| `POSTGRES_VERSION` |  | `16-3.7` |
 
 ### Service: publish-route
 
@@ -75,7 +94,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `POSTGRES_EXPORTER_VERSION` |  | `v0.17.1` |
+| `POSTGRES_EXPORTER_IMAGE` |  | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615` |
 
 #### Environment
 
@@ -84,6 +103,16 @@
 | `POSTGRES_METRICS_USERNAME` | Metrics user credentials used to scrape PostgreSQL | `-` |
 | `POSTGRES_METRICS_PASSWORD` | Metrics user credentials used to scrape PostgreSQL | `-` |
 | `POSTGRES_DB` | Name of the database to use | `-` |
+
+## File: `overlays/cadvisor/docker-compose.yml`
+
+### Service: cadvisor
+
+#### Image
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `CADVISOR_IMAGE` |  | `ghcr.io/google/cadvisor:v0.61.1@sha256:4929b70e82079d001d0028b85d6a4dd25ad4666b719455c9542b983489963916` |
 
 ## File: `overlays/glowroot/docker-compose.yml`
 
@@ -101,7 +130,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `PYTHON_VERSION` |  | `3.13-alpine` |
+| `PYTHON_IMAGE` |  | `python:3.13.18-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e` |
 
 #### Environment
 
@@ -129,7 +158,13 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `TEMPO_VERSION` |  | `2.3.1` |
+| `TEMPO_IMAGE` |  | `grafana/tempo:2.10.10@sha256:12b0820f13ffa10ce956b6e9acc3b03f3cffded99109be6cc09d106fe56e5d38` |
+
+#### Mem_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `TEMPO_MEMORY_LIMIT` | Memory limit for this instance's Tempo | `2g` |
 
 ### Service: otel-init
 
@@ -137,7 +172,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `CURL_VERSION` |  | `8.10.1` |
+| `CURL_IMAGE` |  | `curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93` |
 
 #### Environment
 
@@ -217,7 +252,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `POSTGRES_VERSION` |  | `16-master` |
+| `POSTGRES_VERSION` |  | `16-3.7` |
 
 ### Service: backup-file-storage
 
@@ -238,7 +273,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `RCLONE_VERSION` |  | `1.68` |
+| `RCLONE_IMAGE` |  | `rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466` |
 
 ### Service: prune-backups
 
@@ -277,7 +312,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `POSTGRES_VERSION` |  | `16-master` |
+| `POSTGRES_VERSION` |  | `16-3.7` |
 
 ### Service: restore-file-storage
 
@@ -298,7 +333,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `RCLONE_VERSION` |  | `1.68` |
+| `RCLONE_IMAGE` |  | `rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466` |
 
 ## File: `stacks/monitoring/docker-compose.yml`
 
@@ -308,13 +343,20 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `GRAFANA_VERSION` |  | `10.0.0` |
+| `GRAFANA_IMAGE` |  | `grafana/grafana:12.4.15@sha256:2894082f6cf7081aefdc1389265c04000812309208c190d75e8c65f7a30e4b7e` |
 
 #### Environment
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
 | `GRAFANA_ADMIN_PASSWORD` | Grafana admin password, generated into stacks/monitoring/.env | `-` |
+| `GRAFANA_SECRET_KEY` | Key Grafana encrypts its stored secrets with, generated into stacks/monitoring/.env | `SW2YcwTIb9zpOOhoPsMm` |
+
+#### Mem_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `GRAFANA_MEMORY_LIMIT` | Memory limit for Grafana | `1g` |
 
 ### Service: loki
 
@@ -322,13 +364,19 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `LOKI_VERSION` |  | `2.9.0` |
+| `LOKI_IMAGE` |  | `grafana/loki:3.7.10@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7` |
 
 #### Environment
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `LOKI_RETENTION_PERIOD` | How long container logs are kept (744h = 31 days) | `744h` |
+| `LOKI_RETENTION_PERIOD` | How long container logs are kept (744h = 31 days). Read by config/loki/loki.yml. | `744h` |
+
+#### Mem_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `LOKI_MEMORY_LIMIT` | Memory limit for Loki. Raise it if queries over long time ranges fail | `1g` |
 
 ### Service: prometheus
 
@@ -336,7 +384,7 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `PROMETHEUS_VERSION` |  | `v2.45.0` |
+| `PROMETHEUS_IMAGE` |  | `prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9` |
 
 #### Environment
 
@@ -350,21 +398,19 @@
 |----------|-------------|---------------|
 | `PROMETHEUS_RETENTION_TIME` | How long metrics are kept | `15d` |
 
+#### Mem_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `PROMETHEUS_MEMORY_LIMIT` | Memory limit for Prometheus. Its use grows with the number of instances | `2g` |
+
 ### Service: node-exporter
 
 #### Image
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `NODE_EXPORTER_VERSION` |  | `v1.6.1` |
-
-### Service: cadvisor
-
-#### Image
-
-| Variable | Description | Default Value |
-|----------|-------------|---------------|
-| `CADVISOR_VERSION` |  | `v0.47.0` |
+| `NODE_EXPORTER_IMAGE` |  | `prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe` |
 
 ## File: `stacks/postgres/docker-compose.yml`
 
@@ -374,9 +420,9 @@
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `COMPOSE_PROJECT_NAME` | Instance name; set by make from PROJECT_NAME | `-` |
-| `COMPOSE_PROJECT_NAME` | Instance name; set by make from PROJECT_NAME | `-` |
-| `COMPOSE_PROJECT_NAME` | Instance name; set by make from PROJECT_NAME | `-` |
+| `COMPOSE_PROJECT_NAME` |  | `-` |
+| `COMPOSE_PROJECT_NAME` |  | `-` |
+| `COMPOSE_PROJECT_NAME` |  | `-` |
 
 #### Environment
 
@@ -389,15 +435,39 @@
 | `POSTGRES_METRICS_USERNAME` | Metrics username | `-` |
 | `POSTGRES_METRICS_PASSWORD` | Metrics user password | `-` |
 
+#### Cpus
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `POSTGRES_CPU_LIMIT` | CPU limit for PostgreSQL in cores, for example 4. 0 means no limit | `0` |
+
+#### Mem_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `POSTGRES_MEMORY_LIMIT` | Memory limit for PostgreSQL, for example 8g. 0 means no limit. Keep it above shared_buffers plus work memory | `0` |
+
+#### Pids_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `POSTGRES_PIDS_LIMIT` | Upper limit on PostgreSQL's processes; it needs one per connection | `1024` |
+
 #### Image
 
 | Variable | Description | Default Value |
 |----------|-------------|---------------|
-| `POSTGRES_VERSION` |  | `16-master` |
+| `POSTGRES_VERSION` |  | `16-3.7` |
 
 ## File: `stacks/traefik/docker-compose.yml`
 
 ### Service: traefik
+
+#### Image
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `TRAEFIK_IMAGE` |  | `traefik:v3.7.20@sha256:8301d6f60957a422f98918aacf2b01482abde3e74ead3719aabdb7c64045fe28` |
 
 #### Environment
 
@@ -408,3 +478,9 @@
 | `LOG_FORMAT` | Access log format | `json` |
 | `LETSENCRYPT_ACME_EMAIL` | Email address Let's Encrypt registers certificates and expiry notices to | `-` |
 | `LETSENCRYPT_ACME_CASERVER` | ACME directory URL; point at the staging CA while testing to avoid rate limits | `https://acme-v02.api.letsencrypt.org/directory` |
+
+#### Mem_Limit
+
+| Variable | Description | Default Value |
+|----------|-------------|---------------|
+| `TRAEFIK_MEMORY_LIMIT` | Memory limit for Traefik. Raise it on a server with many instances or very many concurrent connections | `512m` |

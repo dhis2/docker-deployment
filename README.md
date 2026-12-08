@@ -126,6 +126,7 @@ SUDO= COMPOSE_OPTS=-d PROJECT_NAME=demo make start-instance
 - [TLS certificates](docs/reference/tls.md) — Let's Encrypt, the staging CA, and self-signed local certificates.
 - [PostgreSQL configuration](docs/reference/postgresql.md) — tuning the database, and who can connect to it.
 - [Profiling and APM](docs/reference/profiling.md) — Glowroot and Tempo tracing.
+- [Updating](docs/reference/updating.md): keeping the stacks, Docker and the host patched.
 - [Troubleshooting](docs/reference/troubleshooting.md) — symptoms, causes and fixes.
 
 ### Contributing

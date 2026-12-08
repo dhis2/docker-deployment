@@ -29,6 +29,7 @@ done
 : "${GEN_LETSENCRYPT_ACME_EMAIL:?Environment variable GEN_LETSENCRYPT_ACME_EMAIL must be set}"
 
 GRAFANA_ADMIN_PASSWORD=$(generate_password)
+GRAFANA_SECRET_KEY=$(generate_password)
 DHIS2_MONITOR_PASSWORD=$(generate_password)
 
 cp stacks/traefik/.env.template "$TRAEFIK_ENV"
@@ -37,6 +38,7 @@ chmod u+rw,go-rwx "$TRAEFIK_ENV"
 
 cp stacks/monitoring/.env.template "$MONITORING_ENV"
 update_env_var "$MONITORING_ENV" "GRAFANA_ADMIN_PASSWORD" "$GRAFANA_ADMIN_PASSWORD"
+update_env_var "$MONITORING_ENV" "GRAFANA_SECRET_KEY" "$GRAFANA_SECRET_KEY"
 update_env_var "$MONITORING_ENV" "DHIS2_MONITOR_PASSWORD" "$DHIS2_MONITOR_PASSWORD"
 chmod u+rw,go-rwx "$MONITORING_ENV"
 

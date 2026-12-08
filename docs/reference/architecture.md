@@ -9,7 +9,7 @@ The deployment separates what is shared by a host from what belongs to a single 
 **Shared, started once per host:**
 
 - **Traefik** — terminates TLS, obtains certificates, and routes each hostname to the right instance.
-- **Monitoring** — Grafana, Prometheus, Loki, node-exporter and cAdvisor, collecting from every instance.
+- **Monitoring** — Grafana, Prometheus, Loki and node-exporter, collecting from every instance, with cAdvisor as an opt-in addition.
 - **WireGuard** — the tunnel through which administrative interfaces are reached.
 
 **Per instance, created and destroyed with it:**
@@ -36,7 +36,7 @@ Membership, for two instances named `one` and `two`:
 
 | Service                     | proxy | monitoring | one-db | two-db |
 |:--|:--:|:--:|:--:|:--:|
-| Traefik                     |   ✓   |            |        |        |
+| Traefik                     |   ✓   |     ✓      |        |        |
 | one-app                     |   ✓   |     ✓      |   ✓    |        |
 | two-app                     |   ✓   |     ✓      |        |   ✓    |
 | one-postgres + exporter     |       |     ✓      |   ✓    |        |
@@ -44,6 +44,8 @@ Membership, for two instances named `one` and `two`:
 | Prometheus                  |       |     ✓      |        |        |
 | Grafana                     |       |     ✓      |        |        |
 | Loki                        |       |     ✓      |        |        |
+
+Traefik is on `monitoring` only so that Prometheus can scrape its metrics. It shares `proxy` with every application container already, so this exposes nothing to them that was not reachable before.
 
 The important line is that **`one-db` and `two-db` share no members**. An instance's database is reachable only by that instance's own containers, so a compromise of one application cannot reach another's data. Databases are not published to the host at all.
 

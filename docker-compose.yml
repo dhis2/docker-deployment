@@ -1,5 +1,5 @@
 x-database-image: &database-image
-  image: postgis/postgis:${POSTGRES_VERSION:-16-master}
+  image: postgis/postgis:${POSTGRES_VERSION:-16-3.7}
 
 x-healthcheck-options: &healthcheck-options
   interval: 10s
@@ -27,14 +27,20 @@ services:
         target: /tmp
         tmpfs:
           size: 1000000
+      # Tomcat's temporary directory and logs are kept in memory, because the container's root
+      # filesystem is read-only. Both sizes are upper limits, in bytes; memory is only used for
+      # what is actually stored. Uploads and imports are buffered in temp, and a full logs
+      # directory stops Tomcat's access log, which nothing prunes.
       - type: tmpfs
         target: /usr/local/tomcat/temp
         tmpfs:
-          size: 100000000
+          # -- Upper limit, in bytes, of Tomcat's in-memory temporary directory (uploads and imports)
+          size: ${TOMCAT_TEMP_SIZE:-536870912}
       - type: tmpfs
         target: /usr/local/tomcat/logs
         tmpfs:
-          size: 1000000
+          # -- Upper limit, in bytes, of Tomcat's in-memory log directory (access log)
+          size: ${TOMCAT_LOGS_SIZE:-134217728}
       - type: tmpfs
         target: /usr/local/tomcat/work/Catalina/localhost/ROOT
         tmpfs:
@@ -48,6 +54,8 @@ services:
       POSTGRES_DB_PASSWORD: ${POSTGRES_DB_PASSWORD}
       # -- Enable system audit logging
       SYSTEM_AUDIT_ENABLED: ${SYSTEM_AUDIT_ENABLED:-off}
+      # -- Key DHIS2 encrypts the secrets it stores in the database with, at least 24 characters. Read by dhis.conf
+      DHIS2_ENCRYPTION_PASSWORD: ${DHIS2_ENCRYPTION_PASSWORD:-}
       MONITORING_API_ENABLED: on
       MONITORING_JVM_ENABLED: on
       MONITORING_DBPOOL_ENABLED: on
@@ -74,6 +82,12 @@ services:
     user: 65534:65534
     cap_drop:
       - ALL
+    # -- CPU limit for DHIS2 in cores, for example 4. 0 means no limit
+    cpus: ${DHIS2_CPU_LIMIT:-0}
+    # -- Memory limit for DHIS2, for example 8g. 0 means no limit. Java sizes its heap from this limit
+    mem_limit: ${DHIS2_MEMORY_LIMIT:-0}
+    # -- Upper limit on DHIS2's processes and threads
+    pids_limit: ${DHIS2_PIDS_LIMIT:-4096}
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -109,7 +123,7 @@ services:
   # Publishes the instance's Traefik route once the admin password is set, so the
   # app is never publicly reachable with the default credentials.
   publish-route:
-    image: busybox:1.37.0
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
     depends_on:
       update-admin-password:
         condition: service_completed_successfully
@@ -129,7 +143,7 @@ services:
   # Creates the DHIS2 monitoring user used by Prometheus to scrape /api/metrics.
   # Runs once per instance after the admin password is set.
   create-monitoring-user:
-    image: alpine:3.22
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     depends_on:
       update-admin-password:
         condition: service_completed_successfully
@@ -156,7 +170,7 @@ services:
   # Exports PostgreSQL metrics for Prometheus scraping.
   # Attached to monitoring with a predictable alias for the shared Prometheus.
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:${POSTGRES_EXPORTER_VERSION:-v0.17.1}
+    image: ${POSTGRES_EXPORTER_IMAGE:-quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615}
     depends_on:
       create-monitoring-user:
         condition: service_completed_successfully
@@ -176,6 +190,10 @@ services:
     user: nobody:nobody
     cap_drop:
       - ALL
+    # Memory limit, so that a runaway exporter cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 80 MiB.
+    mem_limit: 256m
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 256
     read_only: true
     security_opt:
       - no-new-privileges:true

@@ -5,7 +5,7 @@ import subprocess
 from pydantic import BaseModel
 from typing import Dict, List
 
-from test_helpers import PROJECT_NAME, exec_in_service, read_instance_env
+from test_helpers import PROJECT_NAME, container_name, read_instance_env
 
 CURL_IMAGE = "curlimages/curl:8.11.1"
 PROXY_NETWORK = "proxy"
@@ -84,24 +84,27 @@ class TagValues(BaseModel):
     tagValues: List[str]
 
 
-def get_tempo_ready() -> bool:
-    """Check if Tempo is ready by querying the /ready endpoint."""
-    result = exec_in_service(
-        "tempo",
-        ["wget", "-qO-", "--spider", "http://localhost:3200/ready"],
-        project=PROJECT_NAME,
+def tempo_get(path: str) -> subprocess.CompletedProcess:
+    """Request a path from Tempo's HTTP API. The Tempo image has no shell or HTTP client, so the
+    request comes from a throwaway curl container sharing the Tempo container's network."""
+    tempo = container_name("tempo", PROJECT_NAME)
+    return subprocess.run(
+        [
+            "docker", "run", "--rm", "--network", f"container:{tempo}", CURL_IMAGE,
+            "--silent", "--show-error", "--fail", f"http://localhost:3200{path}",
+        ],
+        capture_output=True, text=True, timeout=60,
     )
 
-    return result.returncode == 0
+
+def get_tempo_ready() -> bool:
+    """Check if Tempo is ready by querying the /ready endpoint."""
+    return tempo_get("/ready").returncode == 0
 
 
 def get_tempo_tags() -> SearchTagsV2Response:
     """Query Tempo for available search tags grouped by scope."""
-    result = exec_in_service(
-        "tempo",
-        ["wget", "-qO-", "http://localhost:3200/api/v2/search/tags"],
-        project=PROJECT_NAME,
-    )
+    result = tempo_get("/api/v2/search/tags")
 
     if result.returncode != 0:
         raise Exception(f"Tempo tags command failed: {result.stderr}")
@@ -111,11 +114,7 @@ def get_tempo_tags() -> SearchTagsV2Response:
 
 def get_tempo_service_names() -> TagValues:
     """Query Tempo for discovered service names in traces."""
-    result = exec_in_service(
-        "tempo",
-        ["wget", "-qO-", "http://localhost:3200/api/search/tag/service.name/values"],
-        project=PROJECT_NAME,
-    )
+    result = tempo_get("/api/search/tag/service.name/values")
 
     if result.returncode != 0:
         raise Exception(f"Tempo service names command failed: {result.stderr}")

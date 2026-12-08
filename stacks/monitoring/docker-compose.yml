@@ -15,6 +15,9 @@
 #
 # The monitoring and proxy external networks must exist before starting this stack:
 #   make ensure-networks
+#
+# Per-container metrics (cAdvisor) are not part of this file. They are an opt-in overlay,
+# overlays/cadvisor/docker-compose.yml, because cAdvisor needs the Docker socket.
 
 x-healthcheck-options: &healthcheck-options
   interval: 10s
@@ -24,19 +27,27 @@ x-healthcheck-options: &healthcheck-options
 
 services:
   grafana:
-    image: grafana/grafana:${GRAFANA_VERSION:-10.0.0}
+    image: ${GRAFANA_IMAGE:-grafana/grafana:12.4.15@sha256:2894082f6cf7081aefdc1389265c04000812309208c190d75e8c65f7a30e4b7e}
     volumes:
       - grafana:/var/lib/grafana
-      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      # Each source of dashboards gets a directory of its own under dashboards/, which Grafana
+      # reads recursively, so an overlay can add its dashboards next to these.
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards/stack:ro
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
     environment:
       # -- Grafana admin password, generated into stacks/monitoring/.env
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       GF_SECURITY_ADMIN_USER: admin
+      # The fallback is Grafana's own public default, kept only so a .env generated before this
+      # variable existed still decrypts what Grafana already stored.
+      # -- Key Grafana encrypts its stored secrets with, generated into stacks/monitoring/.env
+      GF_SECURITY_SECRET_KEY: ${GRAFANA_SECRET_KEY:-SW2YcwTIb9zpOOhoPsMm}
       GF_USERS_ALLOW_SIGN_UP: false
       GF_SECURITY_DISABLE_GRAVATAR: true
       GF_ANALYTICS_REPORTING_ENABLED: false
       GF_ANALYTICS_CHECK_FOR_UPDATES: false
+      # Do not download and install extra plugins from grafana.com at startup.
+      GF_PLUGINS_PREINSTALL_DISABLED: true
       GF_LOG_LEVEL: warn
       GF_PATHS_PROVISIONING: /etc/grafana/provisioning
       GF_SERVER_ROOT_URL: https://grafana.internal
@@ -54,49 +65,61 @@ services:
     user: 472:472
     cap_drop:
       - ALL
+    # Memory limit, so that a runaway Grafana cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 341 MiB.
+    # -- Memory limit for Grafana
+    mem_limit: ${GRAFANA_MEMORY_LIMIT:-1g}
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 1024
     read_only: true
     security_opt:
       - no-new-privileges:true
 
   loki:
-    image: grafana/loki:${LOKI_VERSION:-2.9.0}
+    image: ${LOKI_IMAGE:-grafana/loki:3.7.10@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7}
     depends_on:
       loki-init:
         condition: service_completed_successfully
     volumes:
       - loki:/loki
+      - ./config/loki/loki.yml:/etc/loki/loki.yml:ro
     environment:
-      # -- How long container logs are kept (744h = 31 days)
+      # -- How long container logs are kept (744h = 31 days). Read by config/loki/loki.yml.
       LOKI_RETENTION_PERIOD: ${LOKI_RETENTION_PERIOD:-744h}
     # The Docker Logging Driver runs on the host network, so Loki must be exposed on it
     ports:
       - "127.0.0.1:3100:3100"
     networks:
       - monitoring_internal
+    # -config.expand-env lets loki.yml read LOKI_RETENTION_PERIOD from the environment.
+    command: [ "-config.file=/etc/loki/loki.yml", "-config.expand-env=true" ]
     restart: unless-stopped
-    healthcheck:
-      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--quiet", "--output-document=/dev/null", "http://localhost:3100/ready" ]
-      <<: *healthcheck-options
-    user: nobody:nobody
+    # No healthcheck: the Loki image has no shell or HTTP client to run one with.
+    # Numeric, because the image has no group named nobody. loki-init gives the volume to this ID.
+    user: "65534:65534"
     cap_drop:
       - ALL
+    # Memory limit, so that a runaway Loki cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 330 MiB.
+    # -- Memory limit for Loki. Raise it if queries over long time ranges fail
+    mem_limit: ${LOKI_MEMORY_LIMIT:-1g}
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 1024
     read_only: true
     security_opt:
       - no-new-privileges:true
 
   loki-init:
-    image: busybox:1.37.0
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
     volumes:
       - loki:/loki
     networks:
       - monitoring_internal
-    command: [ "sh", "-c", "mkdir -p /loki/chunks /loki/rules /loki/wal /loki/boltdb-shipper-compactor && chown -R nobody:nobody /loki" ]
+    command: [ "sh", "-c", "mkdir -p /loki/chunks /loki/rules /loki/wal /loki/compactor && chown -R 65534:65534 /loki" ]
     user: root
     security_opt:
       - no-new-privileges:true
 
   prometheus:
-    image: prom/prometheus:${PROMETHEUS_VERSION:-v2.45.0}
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.13.5@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9}
     volumes:
       - prometheus:/prometheus
       - ./targets/dhis2:/etc/prometheus/targets/dhis2:ro
@@ -116,9 +139,9 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
-      - "--web.console.libraries=/etc/prometheus/console_libraries"
-      - "--web.console.templates=/etc/prometheus/consoles"
-      - "--web.enable-lifecycle"
+      # --web.enable-lifecycle is deliberately absent: it would let any container on the monitoring
+      # network shut Prometheus down or reload it with one unauthenticated request. Scrape targets
+      # are picked up from the target files without it.
       - "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-15d}"
     restart: unless-stopped
     healthcheck:
@@ -127,11 +150,16 @@ services:
     user: nobody:nobody
     cap_drop:
       - ALL
+    # Memory limit, so that a runaway Prometheus cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 348 MiB.
+    # -- Memory limit for Prometheus. Its use grows with the number of instances
+    mem_limit: ${PROMETHEUS_MEMORY_LIMIT:-2g}
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 1024
     security_opt:
       - no-new-privileges:true
 
   node-exporter:
-    image: prom/node-exporter:${NODE_EXPORTER_VERSION:-v1.6.1}
+    image: ${NODE_EXPORTER_IMAGE:-prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe}
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
@@ -149,32 +177,13 @@ services:
     user: "65534:65534"
     cap_drop:
       - ALL
+    # Memory limit, so that a runaway exporter cannot starve DHIS2 and PostgreSQL. Measured peak under test load: 36 MiB.
+    mem_limit: 128m
+    # Upper limit on processes and threads, so a runaway container cannot exhaust the host's.
+    pids_limit: 256
     read_only: true
     security_opt:
       - no-new-privileges:true
-
-  cadvisor:
-    image: gcr.io/cadvisor/cadvisor:${CADVISOR_VERSION:-v0.47.0}
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:rw
-      - /sys:/sys:ro
-      - /var/lib/docker:/var/lib/docker:ro
-      - /dev/disk:/dev/disk:ro
-    networks:
-      - monitoring_internal
-    command:
-      - --disable_metrics=disk,referenced_memory
-    restart: unless-stopped
-    healthcheck:
-      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--quiet", "--output-document=/dev/null", "http://localhost:8080/metrics" ]
-      <<: *healthcheck-options
-    cap_drop:
-      - ALL
-    privileged: true
-    security_opt:
-      - no-new-privileges:true
-    userns_mode: "host"
 
 networks:
   monitoring_internal:
@@ -203,6 +212,10 @@ configs:
         scrape_interval: 15s
         evaluation_interval: 15s
 
+      # Scrape jobs added by overlays (overlays/cadvisor, for example) are mounted here.
+      scrape_config_files:
+        - /etc/prometheus/scrape.d/*.yml
+
       scrape_configs:
         # DHIS2 application metrics - one target file per instance in targets/dhis2/
         # All instances must use the same DHIS2_MONITOR_USERNAME and DHIS2_MONITOR_PASSWORD.
@@ -228,7 +241,8 @@ configs:
           static_configs:
             - targets: [ 'node-exporter:9100' ]
 
-        # Container metrics (runs once for the whole server)
-        - job_name: 'cadvisor'
+        # Traefik metrics (requests, response codes, certificate expiry), reached over the
+        # monitoring network
+        - job_name: 'traefik'
           static_configs:
-            - targets: [ 'cadvisor:8080' ]
+            - targets: [ 'traefik:8080' ]
