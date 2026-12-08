@@ -41,7 +41,7 @@ You need:
 > Two things lock you out or stall the first run, and neither can be fixed from inside the playbook:
 >
 > - **Do not connect as `root`.** Provisioning turns off SSH login for `root`, so a run as `root` succeeds and then cannot log in again. Use an ordinary account that can `sudo`, such as the `ubuntu` user of a cloud image.
-> - **On Ubuntu 26.04, if that account needs a sudo password**, add `ansible_become_exe=sudo.ws` under `[servers:vars]` in the inventory. 26.04's default `sudo` shows its password prompt in a form Ansible does not recognise, and every task then times out. Accounts with passwordless sudo are not affected.
+> - **On Ubuntu 26.04, if that account needs a sudo password**, provision with the Ansible version this repository pins, which `make venv` installs in [step 1](#step-1--provision-the-server). 26.04's default `sudo` shows its password prompt in a form that older Ansible versions do not recognise, and every task then times out. If you have to use an older Ansible, add `ansible_become_exe=sudo.ws` under `[servers:vars]` in the inventory. Accounts with passwordless sudo are not affected.
 
 > [!NOTE]
 > The requirement for a Ubuntu host is based on the requirements of the provisioning tool in Step 1 below. The Ansible provisioning tool has been tested on Ubuntu 24.04. If you are provisioning your server differently you have more freedom over the host OS.
